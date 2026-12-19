@@ -58,26 +58,37 @@ def aggregates(d):
 
 def section_text(data, section, lang):
     n = LANGS.index(lang)
+    empty = ("Ma‘lumot yetarli emas.", "Недостаточно данных.", "Insufficient data.")[n]
     if section == "price_index":
         vals = [r["index"] for r in data[section]]
+        if not vals:
+            return empty
         return (f"Do‘kon turlari bo‘yicha indeks {min(vals)} dan {max(vals)} gacha.",
                 f"Индексы по типам магазинов лежат в диапазоне от {min(vals)} до {max(vals)}.",
                 f"Indices across store types range from {min(vals)} to {max(vals)}.")[n]
     if section == "store_risk":
+        if not data[section]:
+            return empty
         r = data[section][0]
         return (f"{r['name']} takliflariga nisbatan signal ulushi {r['share_pct']}%.",
                 f"У {r['name']} отношение сигналов к предложениям составляет {r['share_pct']}%.",
                 f"At {r['name']}, signals amount to {r['share_pct']}% of its offer count.")[n]
     if section == "kinds":
+        if not data[section]:
+            return empty
         count = data[section][0]["count"]
         return (f"Eng ko‘p uchragan signal turi {count} marta qayd etildi.",
                 f"Самый частый тип сигнала отмечен {count} раз.", f"The most frequent signal type appeared {count} times.")[n]
     if section == "trend":
-        vals = [v for k, v in data[section][-1].items() if k != "date"]
+        vals = [v for k, v in (data[section][-1].items() if data[section] else ()) if k != "date"]
+        if not vals:
+            return empty
         return (f"Davr oxirida kategoriyalardagi o‘zgarish {min(vals)}% dan {max(vals)}% gacha.",
                 f"К концу периода изменения по категориям составили от {min(vals)}% до {max(vals)}%.",
                 f"At the end of the period, category changes ranged from {min(vals)}% to {max(vals)}%.")[n]
     vals = [r["history"][-1]["rate"] for r in data[section] if r["history"]]
+    if not vals:
+        return empty
     return (f"Oxirgi komissiya stavkalari {min(vals)}% dan {max(vals)}% gacha.",
             f"Последние ставки комиссий составляют от {min(vals)}% до {max(vals)}%.",
             f"The latest commission rates range from {min(vals)}% to {max(vals)}%.")[n]

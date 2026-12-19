@@ -48,8 +48,9 @@ def _timestamp(value: object) -> datetime | None:
         return None
 
 
-def detect_increases(series: list[dict], min_pct: float = INCREASE_MIN_PCT) -> list[dict]:
+def detect_increases(series: list[dict], min_pct: float | None = None) -> list[dict]:
     """Находим повышения только между последовательными, однозначными снимками."""
+    min_pct = INCREASE_MIN_PCT if min_pct is None else min_pct
     times = [_timestamp(row.get("ts")) for row in series]
     duplicates = set()
     seen = set()
@@ -123,14 +124,17 @@ def _check_notice(change: dict, notices: list[dict], min_hours: int, *, commissi
     return {"result": "OK", "lead_hours": round(lead, 1), "notice": best}
 
 
-def check_notice(increase: dict, notices: list[dict], min_hours: int = NOTICE_MIN_HOURS) -> dict:
+def check_notice(increase: dict, notices: list[dict], min_hours: int | None = None) -> dict:
     """Проверка уведомления о цене для одного магазина и товара."""
+    min_hours = NOTICE_MIN_HOURS if min_hours is None else min_hours
     return _check_notice(increase, notices, min_hours, commission=False)
 
 
-def detect_sync_increases(increases: list[dict], window_hours: int = SYNC_WINDOW_HOURS,
-                          min_stores: int = SYNC_MIN_STORES) -> list[dict]:
+def detect_sync_increases(increases: list[dict], window_hours: int | None = None,
+                          min_stores: int | None = None) -> list[dict]:
     """Ищем отдельные окна подтверждённых повышений; это сигнал, не обвинение."""
+    window_hours = SYNC_WINDOW_HOURS if window_hours is None else window_hours
+    min_stores = SYNC_MIN_STORES if min_stores is None else min_stores
     items = []
     for event in increases:
         at, store, pct = _timestamp(event.get("at")), event.get("store"), event.get("pct")
@@ -156,7 +160,8 @@ def detect_sync_increases(increases: list[dict], window_hours: int = SYNC_WINDOW
     return groups
 
 
-def check_commission(change: dict, notices: list[dict], min_hours: int = NOTICE_MIN_HOURS) -> dict:
+def check_commission(change: dict, notices: list[dict], min_hours: int | None = None) -> dict:
+    min_hours = NOTICE_MIN_HOURS if min_hours is None else min_hours
     return _check_notice(change, notices, min_hours, commission=True)
 
 
@@ -224,19 +229,21 @@ def detect_installment_markup(price: float, monthly: float, months: int) -> dict
 
 
 def detect_frozen_counters(stock: list, carts: list | None, step_hours: float,
-                           urgent_stock: int = FROZEN_URGENT_STOCK) -> dict | None:
+                           urgent_stock: int | None = None) -> dict | None:
     """Фейковый дефицит (слой F): «осталось N» (и «N в корзинах») не меняется сутки и дольше.
 
     Сигналим, только если остаток «давит» (≤ urgent_stock): неизменный большой остаток — обычный склад, не давление.
     """
+    urgent_stock = FROZEN_URGENT_STOCK if urgent_stock is None else urgent_stock
     pts = [s for s in stock if _valid_number(s, allow_zero=True)]
     if len(pts) < FROZEN_MIN_POINTS or len(pts) != len(stock):
         return None
     hours = (len(pts) - 1) * step_hours
-    if hours < FROZEN_MIN_HOURS or len(set(pts)) != 1 or pts[0] > urgent_stock:
+    if hours < FROZEN_MIN_HOURS or len(set(pts)) != 1 or pts[0] <= 0 or pts[0] > urgent_stock:
         return None
-    carts_frozen = bool(carts) and len(set(carts)) == 1
-    return {"stock": pts[0], "carts": carts[0] if carts_frozen else None, "hours": round(hours),
+    cart_pts = [c for c in carts if _valid_number(c, allow_zero=False)] if carts else []
+    carts_frozen = bool(carts) and len(cart_pts) == len(pts) and len(set(cart_pts)) == 1
+    return {"stock": pts[0], "carts": cart_pts[0] if carts_frozen else None, "hours": round(hours),
             "points": len(pts), "carts_frozen": carts_frozen}
 
 

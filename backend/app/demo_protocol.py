@@ -5,6 +5,7 @@ Jinja2-шаблон demo_protocol.html -> HTML -> WeasyPrint -> PDF.
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from backend.app.demo import D, _offer_view, _product, _store_name
 from backend.app.inspector_auth import require_inspector_auth
 from backend.app.legal import legal_for
 
+log = logging.getLogger("fairprice.protocol")
 router = APIRouter(prefix="/demo", tags=["demo"])
 
 TEMPLATES = Path(__file__).parent / "templates"
@@ -96,8 +98,14 @@ def _build_evidence_rows(violation: dict[str, Any]) -> list[tuple[str, str]]:
             rows.append(("Yangi narx", _fmt_som(ev["new_price"])))
         if ev.get("increase_pct") is not None:
             rows.append(("Oshish foizi", f"+{_fmt_pct(ev['increase_pct'])}"))
+        if ev.get("old") is not None:
+            rows.append(("Oldingi komissiya", _fmt_pct(ev["old"])))
+        if ev.get("new") is not None:
+            rows.append(("Yangi komissiya", _fmt_pct(ev["new"])))
         if ev.get("observed_at"):
             rows.append(("Qayd etilgan vaqt", _fmt_ts_full(ev["observed_at"])))
+        elif ev.get("at"):
+            rows.append(("Oʻzgarish vaqti", _fmt_ts_full(ev["at"])))
         if ev.get("lead_hours") is not None:
             rows.append(("Xabar berish muddati", f"{float(ev['lead_hours']):.1f} soat"))
     elif kind == "FAKE_DISCOUNT":
@@ -149,7 +157,8 @@ def _build_evidence_rows(violation: dict[str, Any]) -> list[tuple[str, str]]:
         if ev.get("median") is not None:
             rows.append(("Bozor medianasi", _fmt_som(ev["median"])))
         if ev.get("deviation_pct") is not None:
-            rows.append(("Medianadan ogʻish", f"+{_fmt_pct(ev['deviation_pct'])}"))
+            sign = "-" if (ev.get("price") is not None and ev.get("median") is not None and ev["price"] < ev["median"]) else "+"
+            rows.append(("Medianadan ogʻish", f"{sign}{_fmt_pct(ev['deviation_pct'])}"))
     elif kind == "NO_NOTICE_COMMISSION":
         if ev.get("old") is not None:
             rows.append(("Oldingi komissiya", _fmt_pct(ev["old"])))
@@ -327,8 +336,9 @@ def demo_violation_protocol(vid: str) -> Response:
     _find_violation(vid)
     try:
         pdf = render_demo_protocol(vid)
-    except (ImportError, OSError) as e:  # нет weasyprint/pango в системе — см. Dockerfile
-        raise HTTPException(500, f"PDF render failed: {e}") from e
+    except (ImportError, OSError):  # нет weasyprint/pango в системе — см. Dockerfile
+        log.exception("PDF render failed for violation %s", vid)
+        raise HTTPException(500, "PDF yaratishda server xatosi yuz berdi.") from None
     return Response(
         pdf,
         media_type="application/pdf",

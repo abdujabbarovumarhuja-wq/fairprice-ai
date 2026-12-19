@@ -155,7 +155,8 @@ def check_discount_arithmetic(snapshot: dict, shown_discount_pct: float | None) 
     reasons: list[Reason] = []
     price, old = snapshot.get("price"), snapshot.get("old_price")
 
-    if old is not None and old > 0 and price is not None:
+    if (old is not None and not isinstance(old, bool) and old > 0
+            and price is not None and not isinstance(price, bool) and price > 0):
         calc_pct = (old - price) / old * 100
         if price >= old:
             reasons.append(Reason("A", "NO_REAL_DISCOUNT", "FACT",
@@ -294,19 +295,22 @@ def layer_a(snapshots: list[dict], shown_discount_pct: float | None, *,
 
 # ---------------------------------------------------------------- слой B
 def layer_b(snapshots: list[dict], market_prices: list[int]) -> list[Reason]:
-    old = snapshots[-1].get("old_price")
-    if not old or not market_prices:
+    if not snapshots:
         return []
-    mx, md = max(market_prices), median(market_prices)
+    old = _sort_snapshots(snapshots)[-1].get("old_price")
+    valid_market = [p for p in market_prices if isinstance(p, (int, float)) and not isinstance(p, bool) and p > 0]
+    if not old or isinstance(old, bool) or old <= 0 or not valid_market:
+        return []
+    mx, md = max(valid_market), median(valid_market)
     reasons: list[Reason] = []
     if old > mx * MARKET_MAX_MARGIN:
         reasons.append(Reason("B", "OLD_ABOVE_MARKET_MAX", "SIGNAL",
             f"Chizilgan narx {fmt(old)} so'm, bozordagi eng yuqori narx esa {fmt(mx)} so'm (+{(old / mx - 1) * 100:.0f}%).",
-            {"old_price": old, "market_max": mx, "market_median": md, "matches": len(market_prices)}))
+            {"old_price": old, "market_max": mx, "market_median": md, "matches": len(valid_market)}))
     elif old > md * MARKET_MEDIAN_RATIO:
         reasons.append(Reason("B", "OLD_ABOVE_MARKET_MEDIAN", "SIGNAL",
             f"Chizilgan narx bozor medianasidan {old / md:.2f} baravar yuqori ({fmt(old)} va {fmt(md)} so'm).",
-            {"old_price": old, "market_median": md, "matches": len(market_prices)}))
+            {"old_price": old, "market_median": md, "matches": len(valid_market)}))
     return reasons
 
 
@@ -331,7 +335,9 @@ def layer_c(seller_stats: dict | None) -> list[Reason]:
 
 # ---------------------------------------------------------------- слой E
 def layer_e(snapshots: list[dict]) -> list[Reason]:
-    last = snapshots[-1]
+    if not snapshots:
+        return []
+    last = _sort_snapshots(snapshots)[-1]
     monthly = last.get("installment_monthly")
     months = last.get("installment_months")
     price = last.get("price")
@@ -389,29 +395,35 @@ def layer_e(snapshots: list[dict]) -> list[Reason]:
 
 
 # ---------------------------------------------------------------- слой F
-def _frozen(snapshots: list[dict], key: str) -> int | None:
-    vals = [s.get(key) for s in snapshots if s.get(key) is not None]
-    if len(vals) < FROZEN_MIN_SNAPSHOTS:
+def _frozen(snapshots: list[dict], key: str) -> tuple[int, int, int] | None:
+    """Возвращает (значение, часы наблюдения именно этого счётчика, число снимков) либо None."""
+    with_val = [s for s in snapshots if s.get(key) is not None and not isinstance(s.get(key), bool)]
+    if len(with_val) < FROZEN_MIN_SNAPSHOTS:
         return None
-    hours = _span_seconds(_ts(snapshots[0]), _ts(snapshots[-1])) / 3600
-    if hours >= FROZEN_MIN_HOURS and len(set(vals)) == 1:
-        return vals[0]
+    vals = [s[key] for s in with_val]
+    hours = _span_seconds(_ts(with_val[0]), _ts(with_val[-1])) / 3600
+    if hours >= FROZEN_MIN_HOURS and len(set(vals)) == 1 and vals[0] > 0:
+        return (vals[0], round(hours), len(with_val))
     return None
 
 
 def layer_f(snapshots: list[dict]) -> list[Reason]:
-    hours = round(_span_seconds(_ts(snapshots[0]), _ts(snapshots[-1])) / 3600) if len(snapshots) > 1 else 0
+    if not snapshots:
+        return []
+    ordered = _sort_snapshots(snapshots)
     reasons: list[Reason] = []
-    stock = _frozen(snapshots, "stock_left")
+    stock = _frozen(ordered, "stock_left")
     if stock is not None:
+        val, hours, count = stock
         reasons.append(Reason("F", "STOCK_FROZEN", "SIGNAL",
-            f"\"{stock} dona xarid qilish mumkin\" yozuvi {hours} soat davomida o'zgarmagan.",
-            {"value": stock, "hours": hours, "snapshots": len(snapshots)}))
-    carts = _frozen(snapshots, "in_carts")
+            f"\"{val} dona xarid qilish mumkin\" yozuvi {hours} soat davomida o'zgarmagan.",
+            {"value": val, "hours": hours, "snapshots": count}))
+    carts = _frozen(ordered, "in_carts")
     if carts is not None:
+        val, hours, count = carts
         reasons.append(Reason("F", "CARTS_FROZEN", "SIGNAL",
-            f"\"{carts} kishining savatida\" yozuvi {hours} soat davomida o'zgarmagan.",
-            {"value": carts, "hours": hours, "snapshots": len(snapshots)}))
+            f"\"{val} kishining savatida\" yozuvi {hours} soat davomida o'zgarmagan.",
+            {"value": val, "hours": hours, "snapshots": count}))
     return reasons
 
 

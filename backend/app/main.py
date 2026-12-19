@@ -37,9 +37,11 @@ def _warm_up() -> None:
     """Собираем демо-набор и индексы заранее: первый посетитель не ждёт ~1 с."""
     t = time.time()
     from backend.app import consumer
+    from backend.app.demo import _D_LOCK
 
-    D()
-    _restore_sellers()                       # do'kon portali: diskdagi do'konlar va takliflarni qayta qo'shish
+    with _D_LOCK:
+        D()
+        _restore_sellers()                       # do'kon portali: diskdagi do'konlar va takliflarni qayta qo'shish
     consumer.categories()
     consumer.search(limit=1)
     _WARM.update(ready=True, seconds=round(time.time() - t, 2))

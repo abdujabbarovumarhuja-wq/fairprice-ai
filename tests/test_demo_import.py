@@ -150,3 +150,11 @@ def test_over_1000_rows_returns_413():
     csv_lines = ["store_id,product_id,price,date"] + [f"{sid},{pid},4800,2026-12-02"] * 1001
     resp_csv = client.post("/demo/import/validate", content="\n".join(csv_lines), headers={"Content-Type": "text/csv"})
     assert resp_csv.status_code == 413
+
+
+def test_import_rejects_oversized_body_and_invalid_utf8(monkeypatch):
+    from backend.app import demo_import
+
+    assert client.post("/demo/import/validate", content=b"\xff\xfe\xfd", headers={"Content-Type": "text/csv"}).status_code == 400
+    monkeypatch.setattr(demo_import, "MAX_IMPORT_BYTES", 64)
+    assert client.post("/demo/import/validate", content=b"x" * 100, headers={"Content-Type": "text/csv"}).status_code == 413

@@ -70,3 +70,14 @@ def test_russian_cheapest_question_with_yo_is_understood(text):
     r = post(text, "ru").json()
     assert r["rows"] and r["rows"][0]["price"] > 0
     assert r["text"] != a.UNKNOWN[1]
+
+
+def test_uzbek_suffixes_new_alphabet_and_forwarded_ip_rate_limit():
+    assert a.candidates("Sutdan arzon narx bormi?", None)
+    assert a.candidates("Şokolad narxi qancha?", None)
+    a.HITS.clear()
+    for _ in range(10):
+        assert web.post("/consumer/assistant", json={"message": "xyz"}, headers={"X-Forwarded-For": "1.2.3.4"}).status_code == 200
+    assert web.post("/consumer/assistant", json={"message": "xyz"}, headers={"X-Forwarded-For": "1.2.3.4"}).status_code == 429
+    # Different client behind the same reverse proxy is not blocked
+    assert web.post("/consumer/assistant", json={"message": "xyz"}, headers={"X-Forwarded-For": "5.6.7.8"}).status_code == 200

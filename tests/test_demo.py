@@ -209,7 +209,7 @@ def test_metrics_endpoint_scores_detection_against_ground_truth():
     r = client.get("/demo/metrics")
     assert r.status_code == 200
     m = r.json()
-    assert m["synthetic"] is True and m["labeled"] == len(d["violations"]) == 204
+    assert m["synthetic"] is True and m["labeled"] == len(d["violations"]) == 205
     assert m["precision"] == m["recall"] == m["f1"] == m["f1_5"] == 1.0
     assert sum(k["expected"] for k in m["by_kind"]) == m["labeled"]
     assert all(x["method"] and 0 <= x["f1"] <= 1 for x in m["matching"])
@@ -227,4 +227,8 @@ def test_metrics_include_robustness_and_sensitivity():
     cur = next(p for p in sens["OUTLIER_MIN_DEV_PCT"]["points"] if p["current"])
     far = next(p for p in sens["OUTLIER_MIN_DEV_PCT"]["points"] if p["value"] == 30)
     assert cur["precision"] == cur["recall"] == 1.0 and far["recall"] < 0.9      # порог сдвинут далеко: качество падает
+    # Regression: INCREASE_MIN_PCT and SYNC_MIN_STORES sweeps must actually vary detection when thresholds move far
+    inc_high = next(p for p in sens["INCREASE_MIN_PCT"]["points"] if p["value"] == 12)
+    sync_high = next(p for p in sens["SYNC_MIN_STORES"]["points"] if p["value"] == 5)
+    assert inc_high["recall"] < 1.0 and sync_high["recall"] < 1.0
     assert ev["grounding"]["total"] == ev["grounding"]["gemini"] + ev["grounding"]["template"] > 0

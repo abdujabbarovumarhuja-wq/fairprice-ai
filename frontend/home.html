@@ -47,7 +47,7 @@ footer{color:var(--s);font-size:.85em;margin-top:10px}
 <body>
 <header>
   <span class="logo">FairPrice</span>
-  <a href="/app/">Xaridor platformasi</a>
+  <a href="/consumer/">Xaridor platformasi</a>
   <a href="/regulator/">Qo'mita platformasi</a>
 </header>
 <main>
@@ -69,8 +69,8 @@ const $=id=>document.getElementById(id),f=n=>n==null?'–':Math.round(n).toLocal
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const J=u=>fetch(u).then(r=>{if(!r.ok)throw 0;return r.json()});
 Promise.all([J('/demo/meta'),J('/demo/products'),J('/demo/public-summary')]).then(([meta,prods,pub])=>{
-  const stores=meta.stores,idx=pub.index,bad=pub.offer_severities||{},vc=pub.store_violation_counts||{},recent=pub.recent_signals||[];
-  $('kpi').innerHTML=[[stores.length+meta.marketplaces.length,'do\'kon va marketplace'],[prods.length,'tovar'],[idx.offers,'taklif'],[pub.violations_total,'buzilish va signal'],[idx.score+'%','halol takliflar indeksi']]
+  const stores=meta.stores,seen=new Set(stores.map(s=>s.id)),allStores=[...stores,...(meta.marketplaces||[]).filter(m=>!seen.has(m.id))],idx=pub.index,bad=pub.offer_severities||{},vc=pub.store_violation_counts||{},recent=pub.recent_signals||[];
+  $('kpi').innerHTML=[[allStores.length,'do\'kon va marketplace'],[prods.length,'tovar'],[idx.offers,'taklif'],[pub.violations_total,'buzilish va signal'],[idx.score+'%','halol takliflar indeksi']]
     .map(([a,b])=>`<div><b>${a}</b><small>${b}</small></div>`).join('');
   let h='<thead><tr><th>Tovar</th>'+stores.map(s=>`<th>${esc(s.name)}</th>`).join('')+'</tr></thead><tbody>';
   prods.forEach(p=>{
@@ -85,7 +85,7 @@ Promise.all([J('/demo/meta'),J('/demo/products'),J('/demo/public-summary')]).the
   const cnt={};
   prods.forEach(p=>p.offers.forEach(o=>cnt[o.store_id]=(cnt[o.store_id]||0)+1));
   $('st').innerHTML='<thead><tr><th>Do\'kon</th><th>Tovar</th><th>Buzilish</th></tr></thead><tbody>'+
-    [...stores,...meta.marketplaces].map(s=>`<tr><td>${esc(s.name)}</td><td>${cnt[s.id]||'–'}</td><td>${vc[s.id]||0}</td></tr>`).join('')+'</tbody>';
+    allStores.map(s=>`<tr><td>${esc(s.name)}</td><td>${cnt[s.id]||'–'}</td><td>${vc[s.id]||0}</td></tr>`).join('')+'</tbody>';
   $('vl').innerHTML=recent.slice(0,6).map(v=>`<li><span class="pill ${v.severity==='FACT'?'p-fact':'p-sig'}">${esc(v.severity)}</span> ${esc(v.summary_uz||v.kind)}</li>`).join('');
 }).catch(()=>{$('mx').innerHTML='<tbody><tr><td>Ma\'lumotni yuklab bo\'lmadi. Sahifani yangilang.</td></tr></tbody>'});
 </script>

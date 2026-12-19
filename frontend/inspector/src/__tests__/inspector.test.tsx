@@ -218,7 +218,7 @@ function makeBundleFixtures(opts?: {
       id: "n_6",
       kind: "COMMISSION",
       store_id: "demo_marketplace",
-      store_name: "Korzinka",
+      store_name: "Bozor24",
       sender_type: "marketplace",
       synthetic_scenario: true,
       category: "Oziq-ovqat va asosiy tovarlar",
@@ -330,7 +330,7 @@ function makeBundleFixtures(opts?: {
         { id: "demo_online", name: "Zarafshon Savdo", factor: 0.97 },
       ],
       marketplaces: [
-        { id: "demo_marketplace", name: "Korzinka" },
+        { id: "demo_marketplace", name: "Bozor24" },
         { id: "demo_mall", name: "Ipak Yo‘li Mall" },
       ],
     },
@@ -340,7 +340,7 @@ function makeBundleFixtures(opts?: {
     commissions: {
       source: "demo",
       marketplaces: [
-        { id: "demo_marketplace", name: "Korzinka" },
+        { id: "demo_marketplace", name: "Bozor24" },
         { id: "demo_mall", name: "Ipak Yo‘li Mall" },
       ],
       history: { demo_marketplace: [{ at: "2026-11-22T12:00:00Z", rate: 11.0 }] },
@@ -455,7 +455,7 @@ describe("Fair Price A3 Inspector Cabinet", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Xabarlar/i }));
     expect(window.location.pathname).toBe("/regulator/messages");
 
-    // Korzinka n_6: effective 2026-12-04T11:00Z -> deadline 2026-12-02T11:00Z = 2-dekabr, 16:00 (Toşkent), exact 48:00 -> Öz vaqtida
+    // Bozor24 n_6: effective 2026-12-04T11:00Z -> deadline 2026-12-02T11:00Z = 2-dekabr, 16:00 (Toşkent), exact 48:00 -> Öz vaqtida
     expect(screen.getAllByText(/Şartli ssenariy, real ma’lumot emas/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("2-dekabr, 16:00 (Toşkent)").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Öz vaqtida")).toBeInTheDocument();
@@ -501,9 +501,9 @@ describe("Fair Price A3 Inspector Cabinet", () => {
     fireEvent.change(search, { target: { value: "yog‘i" } });
     expect(screen.getAllByRole("option", { name: /Anor Savdo/i }).length).toBeGreaterThanOrEqual(1);
 
-    // Russian query "корзинка" finds Korzinka notice n_6
-    fireEvent.change(search, { target: { value: "корзинка" } });
-    expect(screen.getAllByRole("option", { name: /Korzinka/i }).length).toBeGreaterThanOrEqual(1);
+    // Russian query "бозор" finds Bozor24 notice n_6
+    fireEvent.change(search, { target: { value: "бозор" } });
+    expect(screen.getAllByRole("option", { name: /Bozor24/i }).length).toBeGreaterThanOrEqual(1);
     fireEvent.keyDown(search, { key: "Enter" });
     expect(window.location.pathname).toMatch(/^\/regulator\/(messages|commissions)/);
 

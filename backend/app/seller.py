@@ -14,20 +14,23 @@ import os
 import re
 import statistics
 import tempfile
+import time
 import uuid
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from math import isfinite
 from pathlib import Path
 from threading import RLock
 from typing import Any, Literal
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from rapidfuzz import fuzz
 
 from backend.app import consumer
-from backend.app.demo import D, _now
+from backend.app.demo import D, _D_LOCK, _next_notice_id, _now
+from backend.app.inspector_auth import require_inspector_auth
 from demodata import i18n
 from ml import notices as N
 
@@ -40,7 +43,10 @@ UPLOADS: dict[str, dict] = {}
 SELLERS: dict[str, dict] = {}
 CHATS: dict[str, list[dict]] = {}
 COMMITS: list[dict] = []
+RATE_HITS: dict[tuple[str, str], deque[float]] = {}
 MAX_BYTES, MAX_ROWS, MAX_COMMISSION = 2 * 1024 * 1024, 500, 40.0
+MAX_UPLOADS, UPLOAD_TTL_S = 100, 1800
+RATE_LIMITS = {"upload": 30, "commit": 20, "discount_check": 40, "commission_request": 20, "chat": 60, "draft": 30}
 MATCH_MIN = 85
 SYNTH = "DEMO MA'LUMOT — sintetik"
 SUBCATEGORY_NEW = "Boshqa tovarlar"
@@ -108,9 +114,47 @@ def restore() -> int:
         return restored
 
 
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "")
+    if fwd:
+        first = fwd.split(",", 1)[0].strip()
+        if first:
+            return first
+    return request.client.host if request.client else "local"
+
+
+def _enforce_rate(bucket: str, request: Request, now: float | None = None) -> None:
+    now = time.monotonic() if now is None else now
+    ip = _client_ip(request)
+    cap = RATE_LIMITS[bucket]
+    with LOCK:
+        for old_key in list(RATE_HITS):
+            if not RATE_HITS[old_key] or RATE_HITS[old_key][-1] <= now - 60:
+                del RATE_HITS[old_key]
+        key = (bucket, ip)
+        if key not in RATE_HITS and len(RATE_HITS) >= 8192:
+            raise HTTPException(429, "rate_limit", headers={"Retry-After": "60"})
+        times = RATE_HITS.setdefault(key, deque())
+        while times and times[0] <= now - 60:
+            times.popleft()
+        if len(times) >= cap:
+            raise HTTPException(429, "rate_limit", headers={"Retry-After": "60"})
+        times.append(now)
+
+
+def _prune_uploads(now: float | None = None) -> None:
+    now = time.monotonic() if now is None else now
+    expired = [uid for uid, entry in UPLOADS.items() if now - entry.get("at", now) > UPLOAD_TTL_S]
+    for uid in expired:
+        UPLOADS.pop(uid, None)
+    while len(UPLOADS) >= MAX_UPLOADS:
+        oldest = min(UPLOADS, key=lambda uid: UPLOADS[uid].get("at", 0.0))
+        UPLOADS.pop(oldest, None)
+
+
 # ---------- yuklash ----------
 def _key(text: Any) -> str:
-    return re.sub(r"[^\w]+", "", str(text or "").casefold().replace("ʻ", "'").replace("‘", "'").replace("’", "'"))
+    return re.sub(r"[^\w]+", "", str(text or "").casefold().replace("ʻ", "'").replace("ʼ", "'").replace("‘", "'").replace("’", "'"))
 
 
 def _read_file(filename: str, raw: bytes) -> list[list[Any]]:
@@ -118,8 +162,11 @@ def _read_file(filename: str, raw: bytes) -> list[list[Any]]:
     try:
         if name.endswith(".xlsx"):
             from openpyxl import load_workbook
-            sheet = load_workbook(io.BytesIO(raw), read_only=True, data_only=True).worksheets[0]
-            return [list(r) for r in sheet.iter_rows(values_only=True)]
+            wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+            try:
+                return [list(r) for r in wb.worksheets[0].iter_rows(values_only=True)]
+            finally:
+                wb.close()
         if name.endswith(".csv"):
             text = raw.decode("utf-8-sig")
             head = text.splitlines()[0] if text.strip() else ""
@@ -130,12 +177,29 @@ def _read_file(filename: str, raw: bytes) -> list[list[Any]]:
     raise HTTPException(400, "bad_file")
 
 
+_THOUSANDS_COMMA = re.compile(r"^-?\d{1,3}(?:,\d{3})+$")
+_THOUSANDS_DOT = re.compile(r"^-?\d{1,3}(?:\.\d{3})+$")
+
+
 def _number(value: Any) -> float | None:
-    if value is None or value == "":
+    if value is None or value == "" or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
         return float(value) if isfinite(float(value)) else None
-    text = re.sub(r"[^\d,.\-]", "", str(value).replace("\xa0", " ")).replace(",", ".")
+    text = re.sub(r"[^\d,.\-]", "", str(value).replace("\xa0", " ").replace("\u202f", " "))
+    if not text:
+        return None
+    if "," in text and "." in text:
+        # Оба разделителя: правый — десятичный, если после него 1–2 цифры; остальные — разделители тысяч.
+        if text.rfind(",") > text.rfind("."):
+            text = text.replace(".", "").replace(",", ".")
+        else:
+            text = text.replace(",", "")
+    elif "," in text:
+        text = text.replace(",", "") if _THOUSANDS_COMMA.match(text) else text.replace(",", ".")
+    elif "." in text:
+        if _THOUSANDS_DOT.match(text):
+            text = text.replace(".", "")
     if text.count(".") > 1:
         text = text.replace(".", "")
     try:
@@ -179,10 +243,13 @@ def _market(pid: str) -> dict | None:
 
 
 def _match(name: str, price: float, catalog: list[dict]) -> tuple[dict, float] | None:
-    q = name.casefold().replace("ʻ", "'").replace("‘", "'").replace("’", "'")
+    q = name.casefold().replace("ʻ", "'").replace("ʼ", "'").replace("‘", "'").replace("’", "'")
     best, score = None, 0.0
     for item in catalog:
-        s = max(fuzz.token_set_ratio(q, label) if len(label) > 3 else (100.0 if q == label else 0.0) for label in item["labels"])
+        s = max(
+            max(fuzz.ratio(q, label), fuzz.token_sort_ratio(q, label)) if len(label) > 3 else (100.0 if q == label else 0.0)
+            for label in item["labels"]
+        )
         if s > score or (s == score and best and len(item["base"]) < len(best["base"])):
             best, score = item, s
     if not best or score < MATCH_MIN:
@@ -239,7 +306,8 @@ def template() -> Response:
 
 
 @router.post("/upload")
-async def upload(file: UploadFile = File(...), store_name: str = Form(...), lang: str = Form("uz")) -> dict:
+async def upload(request: Request, file: UploadFile = File(...), store_name: str = Form(...), lang: str = Form("uz")) -> dict:
+    _enforce_rate("upload", request)
     name = store_name.strip()
     if not 2 <= len(name) <= 40 or any(ch in name for ch in "<>") or any(ord(ch) < 32 for ch in name):
         raise HTTPException(422, "store_name")  # HTML/boshqaruv belgilari: do'kon nomi vitrina va panelda ko'rsatiladi
@@ -307,7 +375,8 @@ async def upload(file: UploadFile = File(...), store_name: str = Form(...), lang
               "commission_pct": round(statistics.median(rates), 1) if rates else None, "rows": rows,
               "ai": _analysis(lang, rows), "synthetic": True, "source": "demo", "note": SYNTH}
     with LOCK:
-        UPLOADS[uid] = {"result": result, "committed": False}
+        _prune_uploads()
+        UPLOADS[uid] = {"result": result, "committed": False, "at": time.monotonic()}
     return result
 
 
@@ -339,7 +408,8 @@ def _apply(sid: str, name: str, entries: list[dict], store_type: str) -> None:
 
 
 @router.post("/commit")
-def commit(body: CommitIn) -> dict:
+def commit(body: CommitIn, request: Request) -> dict:
+    _enforce_rate("commit", request)
     with LOCK:
         up = UPLOADS.get(body.upload_id)
         if not up:
@@ -366,7 +436,8 @@ def commit(body: CommitIn) -> dict:
         _apply(sid, res["store_name"], entries, store_type)
         up["committed"] = True
         COMMITS.append({"store_id": sid, "store_name": res["store_name"], "store_type": store_type, "entries": entries})
-        SELLERS[sid] = {"store_id": sid, "store_name": res["store_name"], "commission_pct": res["commission_pct"] or 10.0,
+        commission_pct = res["commission_pct"] if res["commission_pct"] is not None else 10.0
+        SELLERS[sid] = {"store_id": sid, "store_name": res["store_name"], "commission_pct": commission_pct,
                         "offers": len(ok), "created_at": d["now"]}
         CHATS[sid] = []
         save()
@@ -382,7 +453,8 @@ def stores() -> list[dict]:
 
 
 @router.post("/commission-request")
-def commission_request(body: RequestIn) -> dict:
+def commission_request(body: RequestIn, request: Request) -> dict:
+    _enforce_rate("commission_request", request)
     with LOCK:
         seller = SELLERS.get(body.store_id)
         if not seller:
@@ -392,12 +464,13 @@ def commission_request(body: RequestIn) -> dict:
         d = D()
         eff = (_now() + timedelta(hours=N.NOTICE_MIN_HOURS)).astimezone(timezone.utc)
         rec = N.recommend("COMMISSION_JUMP") if N.commission_jump(seller["commission_pct"], body.new_pct) else N.recommend("PENDING")
-        n = {"id": f"n_{len(d['notices']) + 1}", "kind": "COMMISSION", "store_id": body.store_id, "store_name": seller["store_name"],
-             "sender_type": "seller", "synthetic_scenario": False, "category": "Do'kon komissiyasi", "product_id": None,
-             "product_name": None, "old": seller["commission_pct"], "new": body.new_pct, "unit": "%", "reason": body.reason.strip(),
-             "submitted_at": d["now"], "effective_at": eff.isoformat().replace("+00:00", "Z"), "status": "PENDING",
-             "recommendation": rec, "source": "demo", "seller_request": True}
-        d["notices"].append(n)
+        with _D_LOCK:
+            n = {"id": _next_notice_id(d), "kind": "COMMISSION", "store_id": body.store_id, "store_name": seller["store_name"],
+                 "sender_type": "seller", "synthetic_scenario": False, "category": "Do'kon komissiyasi", "product_id": None,
+                 "product_name": None, "old": seller["commission_pct"], "new": body.new_pct, "unit": "%", "reason": body.reason.strip(),
+                 "submitted_at": d["now"], "effective_at": eff.isoformat().replace("+00:00", "Z"), "status": "PENDING",
+                 "recommendation": rec, "source": "demo", "seller_request": True}
+            d["notices"].append(n)
         CHATS.setdefault(body.store_id, []).append(
             _message("seller", f"Komissiya so'rovi: {seller['commission_pct']}% → {body.new_pct}%. Sabab: {n['reason']}"))
         save()
@@ -419,7 +492,10 @@ def chat_get(store_id: str) -> dict:
 
 
 @router.post("/chat/{store_id}")
-def chat_post(store_id: str, body: ChatIn) -> dict:
+def chat_post(store_id: str, body: ChatIn, request: Request, response: Response) -> dict:
+    if body.from_ == "inspector":
+        require_inspector_auth(request, response)
+    _enforce_rate("chat", request)
     with LOCK:
         if store_id not in SELLERS:
             raise HTTPException(404, "store_not_found")
@@ -480,7 +556,8 @@ def _discount_text(lang: str, f: dict) -> str:
 
 
 @router.post("/discount-check")
-def discount_check(body: DiscountIn) -> dict:
+def discount_check(body: DiscountIn, request: Request) -> dict:
+    _enforce_rate("discount_check", request)
     d = D()
     if not any(s["id"] == body.store_id for s in d["stores"]):
         raise HTTPException(404, "store_not_found")
@@ -516,8 +593,9 @@ class DraftIn(BaseModel):
     lang: str = "uz"
 
 
-@router.post("/chat/{store_id}/draft")
-def chat_draft(store_id: str, body: DraftIn | None = None) -> dict:
+@router.post("/chat/{store_id}/draft", dependencies=[Depends(require_inspector_auth)])
+def chat_draft(store_id: str, request: Request, body: DraftIn | None = None) -> dict:
+    _enforce_rate("draft", request)
     lang = (body.lang if body else "uz") if (body and body.lang in ("uz", "ru", "en")) else "uz"
     with LOCK:
         seller = SELLERS.get(store_id)
@@ -548,14 +626,15 @@ def chat_draft(store_id: str, body: DraftIn | None = None) -> dict:
     text, mode = fallback, "simple"
     if facts:
         try:
-            from backend.app.assistant import client
+            from backend.app.assistant import UNSAFE, client
             from ml.llm import narrative
-            value, source, _ = narrative(client(), {k: v for k, v in facts.items() if k != "reason"} | {"reason": facts["reason"]}, lang, fallback,
-                                         "Draft a short polite reply from a market inspector to a store that asks to raise its commission. "
-                                         "Mention the requested change, say the review is not a decision, and ask for supporting documents. "
-                                         "Use only the given numbers. Do not accuse anyone.")
-            if source == "gemini":
-                text, mode = value, "gemini"
+            if not UNSAFE.search(str(facts.get("reason", ""))):
+                value, source, _ = narrative(client(), {k: v for k, v in facts.items() if k != "reason"} | {"reason": facts["reason"]}, lang, fallback,
+                                             "Draft a short polite reply from a market inspector to a store that asks to raise its commission. "
+                                             "Mention the requested change, say the review is not a decision, and ask for supporting documents. "
+                                             "Use only the given numbers. Do not accuse anyone.")
+                if source == "gemini":
+                    text, mode = value, "gemini"
         except Exception:                               # noqa: BLE001
             pass
     return {"text": text, "mode": mode, "facts": facts, "source": "demo"}

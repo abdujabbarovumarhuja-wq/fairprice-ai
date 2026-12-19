@@ -1,13 +1,28 @@
 import type { DemoMeta } from "./types";
 
 export const ENTITY_DISPLAY_NAMES: Record<string, string> = {
+  s01: "Bozor24",
+  s02: "SavdoNet",
+  s03: "KatalogPlus",
+  s04: "MahallaMarket",
+  s05: "TexnoMir",
+  s06: "ElektroSaroy",
+  s07: "DigitalUy",
+  s08: "MaishiyPlus",
+  s09: "OziqPlus",
+  s10: "YashilSavat",
+  s11: "RizqMarket",
+  s12: "ShahrimMarket",
+  s13: "SogLomApteka",
+  s14: "Shifo24",
+  s15: "DoriMarkaz",
   demo_online: "Zarafshon Savdo",
   demo_market: "Sabo Market",
   demo_hyper: "Chorsu Giper",
   demo_bozor: "Anor Savdo",
   demo_express: "Toshkent Ekspress",
   demo_mini: "Mahalla Mini",
-  demo_marketplace: "Korzinka",
+  demo_marketplace: "Bozor24",
   demo_mall: "Ipak Yo‘li Mall",
 };
 

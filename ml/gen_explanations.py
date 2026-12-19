@@ -46,8 +46,19 @@ TEMPLATES = {
 
 def fallback(v, lang):
     tail = REVIEW[lang]
+    ev = v.get("evidence") or {}
+    if v.get("kind") == "NOTICE_TOO_LATE" and ev.get("old") is not None and ev.get("new") is not None and ev.get("increase_pct") is None:
+        tpl = (
+            "Komissiya {old}% dan {new}% ga oshgan, xabar {lead_hours} soat oldin berilgan.",
+            "Комиссия выросла с {old}% до {new}%, уведомление поступило за {lead_hours} ч.",
+            "The commission rose from {old}% to {new}%, with {lead_hours} hours of notice.",
+        )[LANGS.index(lang)]
+        try:
+            return tpl.format(**ev) + " " + tail
+        except (KeyError, TypeError, ValueError):
+            return tail
     try:
-        first = TEMPLATES[v["kind"]][LANGS.index(lang)].format(**v["evidence"])
+        first = TEMPLATES[v["kind"]][LANGS.index(lang)].format(**ev)
     except (KeyError, TypeError, ValueError):
         return tail
     return first + " " + tail

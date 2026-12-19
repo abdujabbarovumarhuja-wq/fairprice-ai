@@ -23,7 +23,7 @@ def isolated(monkeypatch, tmp_path):
     """Global demo bazasini buzmaslik uchun: alohida nusxa, alohida saqlash papkasi, bo'sh holat."""
     monkeypatch.setattr(demo, "_D", build())
     monkeypatch.setattr(seller, "DATA_DIR", tmp_path)
-    for name in ("UPLOADS", "SELLERS", "CHATS"):
+    for name in ("UPLOADS", "SELLERS", "CHATS", "RATE_HITS"):
         monkeypatch.setattr(seller, name, {})
     monkeypatch.setattr(seller, "COMMITS", [])
     monkeypatch.setenv("INSPECTOR_AUTH_DISABLED", "1")
@@ -215,3 +215,54 @@ def test_security_headers_present():
     assert h["x-content-type-options"] == "nosniff"
     assert h["x-frame-options"] == "SAMEORIGIN"
     assert "referrer-policy" in h
+
+
+def test_inspector_only_seller_endpoints_require_auth(monkeypatch):
+    sid = _committed()
+    monkeypatch.delenv("INSPECTOR_AUTH_DISABLED", raising=False)
+    monkeypatch.delenv("INSPECTOR_AUTH_USER", raising=False)
+    # Seller messages stay open, but inspector impersonation and inspector AI drafts are denied (403)
+    assert client.post(f"/seller/chat/{sid}", json={"from": "seller", "text": "Salom"}).status_code == 200
+    assert client.post(f"/seller/chat/{sid}", json={"from": "inspector", "text": "Soxta"}).status_code == 403
+    assert client.post(f"/seller/chat/{sid}/draft", json={"lang": "uz"}).status_code == 403
+
+
+def test_number_parsing_matching_zero_commission_and_approval_sync():
+    assert seller._number("12,500") == 12500.0
+    assert seller._number("1,200,000.50") == 1200000.5
+    assert seller._number("12.500") == 12500.0
+    assert seller._number("12,5") == 12.5
+
+    # False-positive token_set_ratio regression: juice/flavored products must NOT match base fruit/chocolate
+    r = up("nom,tur,soni,narx,foiz\nOlma,oziq-ovqat,10,12000,0\nOlma sharbati,oziq-ovqat,10,15000,0\nSutli shokolad,oziq-ovqat,10,18000,0\n")
+    assert r.status_code == 200
+    d = r.json()
+    by = {row["name"]: row for row in d["rows"]}
+    assert by["Olma"]["status"] == "matched"
+    assert by["Olma sharbati"]["status"] == "new"
+    assert by["Sutli shokolad"]["status"] == "new"
+    assert d["commission_pct"] == 0.0
+
+    # 0% commission must be preserved (not overwritten by `or 10.0`)
+    comm = client.post("/seller/commit", json={"upload_id": d["upload_id"]}).json()
+    assert comm["commission_pct"] == 0.0
+    sid = comm["store_id"]
+
+    # Approving a seller commission request updates SELLERS[sid]["commission_pct"]
+    req = client.post("/seller/commission-request", json={"store_id": sid, "new_pct": 5.0, "reason": "Xarajatlar oshdi"}).json()
+    rev = client.post(f"/demo/notices/{req['notice_id']}/review", json={"decision": "confirm"})
+    assert rev.status_code == 200
+    assert next(s for s in client.get("/seller/stores").json() if s["store_id"] == sid)["commission_pct"] == 5.0
+
+
+def test_seller_rate_limit_and_upload_eviction(monkeypatch):
+    monkeypatch.setattr(seller, "MAX_UPLOADS", 3)
+    for i in range(5):
+        r = up("nom,narx\nSut,6100\n", name=f"Do'kon {i}")
+        assert r.status_code == 200
+    assert len(seller.UPLOADS) <= 3
+
+    monkeypatch.setitem(seller.RATE_LIMITS, "commit", 1)
+    uid = up("nom,narx\nSut,6100\n", name="Limit do'kon").json()["upload_id"]
+    assert client.post("/seller/commit", json={"upload_id": uid}).status_code == 200
+    assert client.post("/seller/commit", json={"upload_id": "u_other"}).status_code == 429

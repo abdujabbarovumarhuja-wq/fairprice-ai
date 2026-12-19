@@ -20,6 +20,7 @@ from ml import notices as N
 router = APIRouter(prefix="/demo", tags=["demo"])
 
 MAX_IMPORT_ROWS = 1000
+MAX_IMPORT_BYTES = 2 * 1024 * 1024
 CSV_REQUIRED_COLUMNS = {"store_id", "product_id", "price", "date"}
 
 
@@ -54,7 +55,12 @@ def _parse_iso_date(raw: Any) -> datetime | None:
 
 def _extract_rows(body: bytes, content_type: str) -> list[dict[str, Any]]:
     """Разбирает тело запроса как JSON или text/csv в единый список словарей."""
-    text = body.decode("utf-8-sig", errors="strict").strip()
+    if len(body) > MAX_IMPORT_BYTES:
+        raise HTTPException(413, "So'rov hajmi 2 MB dan oshmasligi kerak")
+    try:
+        text = body.decode("utf-8-sig", errors="strict").strip()
+    except UnicodeDecodeError:
+        raise HTTPException(400, "So'rov UTF-8 formatida bo'lishi kerak") from None
     if not text:
         raise HTTPException(400, "So'rov tanasi bo'sh")
 

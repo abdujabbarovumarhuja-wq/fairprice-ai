@@ -450,6 +450,15 @@ def build() -> dict:
                      {"old": a["rate"], "new": b["rate"], "at": b["at"],
                       "previous_observed_at": a["at"], "rule_basis": "PROPOSED_48H"},
                      "NO_NOTICE", {"kind": "COMMISSION"})
+            elif res["result"] == "TOO_LATE":
+                n = res["notice"]
+                viol("NOTICE_TOO_LATE", "FACT", sid, None,
+                     f"{stores[sid]['name']}: komissiya {a['rate']}% dan {b['rate']}% ga oshgan, xabarnoma {res['lead_hours']:g} soat oldin berilgan.",
+                     {"old": a["rate"], "new": b["rate"], "at": b["at"],
+                      "previous_observed_at": a["at"], "lead_hours": res["lead_hours"],
+                      "notice_id": n["id"], "effective_at": n["effective_at"],
+                      "rule_basis": "PROPOSED_48H"},
+                     "TOO_LATE", res)
     for n in notices:
         if "recommendation" not in n:
             if n["kind"] == "COMMISSION" and N.commission_jump(n["old"], n["new"]):
@@ -477,6 +486,8 @@ def build() -> dict:
                     for sc, kinds in truth_kind.items() for pid, sid in meta[sc]]
     ground_truth.append({"product_id": None, "store_id": m2["id"], "scenario": "commission_no_notice",
                          "kinds": ["NO_NOTICE_COMMISSION"]})
+    ground_truth.append({"product_id": None, "store_id": m3["id"], "scenario": "commission_too_late",
+                         "kinds": ["NOTICE_TOO_LATE"]})
     return {"source": "demo", "now": _iso(DEMO_NOW), "history_days": 30, "stores": store_list,
             "marketplaces": marketplaces, "products": products_list, "images": images,
             "product_meta": product_meta, "offers": offers,

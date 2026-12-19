@@ -26,6 +26,33 @@ import { buildSearchIndex, type SearchResult } from "./search";
 type LoadPhase = "loading" | "ready" | "error";
 
 const READ_NOTICES_KEY = "fairprice.inspector.readNotices";
+const LOCAL_DECISIONS_KEY = "fairprice.inspector.decisions";
+
+function loadLocalDecisions(): Record<string, "confirm" | "reject"> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(LOCAL_DECISIONS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, "confirm" | "reject"> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v === "confirm" || v === "reject") out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalDecisions(decisions: Record<string, "confirm" | "reject">): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LOCAL_DECISIONS_KEY, JSON.stringify(decisions));
+  } catch {
+    // ignore restricted storage
+  }
+}
 
 function loadReadSet(): Set<string> {
   if (typeof window === "undefined") return new Set();
@@ -80,7 +107,7 @@ export function App() {
   const [highlightedNoticeId, setHighlightedNoticeId] = useState<string | null>(null);
   const [readNoticeIds, setReadNoticeIds] = useState<Set<string>>(loadReadSet);
   const [filter, setFilter] = useState<"ALL" | "FACT" | "SIGNAL" | "INSUFFICIENT_DATA">("ALL");
-  const [localDecisions, setLocalDecisions] = useState<Record<string, "confirm" | "reject">>({});
+  const [localDecisions, setLocalDecisions] = useState<Record<string, "confirm" | "reject">>(loadLocalDecisions);
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [reviewingNoticeId, setReviewingNoticeId] = useState<string | null>(null);
   const [refreshingNotices, setRefreshingNotices] = useState(false);
@@ -411,6 +438,12 @@ export function App() {
               ? {
                   ...prev,
                   notices: prev.notices.map((n) => (n.id === updatedNotice.id ? updatedNotice : n)),
+                  commissions: {
+                    ...prev.commissions,
+                    notices: prev.commissions.notices.map((n) =>
+                      n.id === updatedNotice.id ? updatedNotice : n,
+                    ),
+                  },
                 }
               : prev,
           );
@@ -424,7 +457,11 @@ export function App() {
             [item.id]: decision === "confirm" ? t.actions.confirmedLocal : t.actions.rejectedLocal,
           }));
         }
-        setLocalDecisions((prev) => ({ ...prev, [item.id]: decision }));
+        setLocalDecisions((prev) => {
+          const next = { ...prev, [item.id]: decision };
+          saveLocalDecisions(next);
+          return next;
+        });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         setFeedbackById((prev) => ({

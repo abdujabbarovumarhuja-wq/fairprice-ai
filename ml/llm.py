@@ -31,7 +31,7 @@ _LEGAL = re.compile(r"\b(guilty|illegal|unlawful|fraud(?:ulent)?|criminal|violat
                     r"aybdor\w*|noqonuniy\w*|firibgar\w*|jinoyat\w*|qonunni buz\w*|til biriktir\w*)", re.I)
 _WORD_NUM = re.compile(r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
                        r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|double|twice|half|"
-                       r"nol|bir|ikki|uch|to[’'‘]rt|besh|olti|yetti|sakkiz|to[’'‘]qqiz|o[’'‘]n|yigirma|o[’'‘]ttiz|qirq|ellik|oltmish|yetmish|sakson|to[’'‘]qson|yuz|ming|million|yarim|"
+                       r"nol|(?<!\bhar\s)bir(?!\s+(?:necha|xil|vaqtda|marta|tomonlama|oz|qator|qancha)\b)|ikki|uch|to[’'‘ʻʼ]rt|besh|olti|yetti|sakkiz|to[’'‘ʻʼ]qqiz|o[’'‘ʻʼ]n|yigirma|o[’'‘ʻʼ]ttiz|qirq|ellik|oltmish|yetmish|sakson|to[’'‘ʻʼ]qson|yuz|ming|million|yarim|"
                        r"ноль|один|одна|одно|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять|\w*надцать|\w*дцать|\w*десят|сто|тысяч\w*|миллион\w*|вдвое)\b", re.I)
 
 
@@ -163,8 +163,8 @@ class Gemini:
             for attempt in range(3):
                 if not self.keys:
                     break
-                key = self.keys[self.cursor % len(self.keys)]
-                self.cursor += 1
+                idx = self.cursor % len(self.keys)
+                key = self.keys[idx]
                 delay = max(self.next_at.get(key, 0), self.project_at) - time.monotonic()
                 if delay > self.max_wait:
                     return None
@@ -174,11 +174,14 @@ class Gemini:
                 try:
                     resp = self.http.request(method, path, headers={"x-goog-api-key": key}, **kwargs)
                     if resp.is_success:
+                        self.cursor = (idx + 1) % len(self.keys)
                         body = resp.json()
                         return body if isinstance(body, dict) else None
                     if resp.status_code in (401, 403):
-                        self.keys.remove(key)
+                        self.keys.pop(idx)
+                        self.cursor = idx % len(self.keys) if self.keys else 0
                         continue
+                    self.cursor = (idx + 1) % len(self.keys)
                     if resp.status_code != 429 and resp.status_code < 500:
                         return None
                     retry = _retry_seconds(resp.headers.get("Retry-After"))
@@ -194,6 +197,7 @@ class Gemini:
                     delay = max(2 ** attempt, retry)
                     self.project_at = time.monotonic() + delay
                 except (httpx.RequestError, ValueError):
+                    self.cursor = (idx + 1) % len(self.keys)
                     self.project_at = time.monotonic() + 2 ** attempt
             return None
 

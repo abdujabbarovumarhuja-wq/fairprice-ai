@@ -13,8 +13,8 @@ function makeCase(overrides: Partial<InspectorCase> = {}): InspectorCase {
     productId: "p_milk",
     productName: "Sut 1 l",
     pack: "1 l",
-    storeId: "s_korzinka",
-    storeName: "Korzinka",
+    storeId: "s01",
+    storeName: "Bozor24",
     summary: "Summary",
     history: [
       { ts: "2026-12-01T00:00:00Z", price: 12000 },
@@ -50,28 +50,28 @@ describe("OtherStores panel beneath graph (#3)", () => {
       product: { id: "p_milk", unit: "L", qty: 1 },
       offers: [
         {
-          offer_id: "p_milk|s_korzinka",
-          store: { id: "s_korzinka", name: "Korzinka", rating: 4.5 },
+          offer_id: "p_milk|s01",
+          store: { id: "s01", name: "Bozor24", rating: 4.5 },
           price: 15000,
           promo_verdict: "fake",
           rating: 4.5,
         },
         {
-          offer_id: "p_milk|s_havas",
-          store: { id: "s_havas", name: "Havas", rating: null },
+          offer_id: "p_milk|s09",
+          store: { id: "s09", name: "OziqPlus", rating: null },
           price: 12000,
           promo_verdict: "real",
           rating: null,
         },
         {
-          offer_id: "p_milk|s_makro",
-          store: { id: "s_makro", name: "Makro" },
+          offer_id: "p_milk|s10",
+          store: { id: "s10", name: "YashilSavat" },
           price: 16500,
           promo_verdict: "none",
         },
         {
-          offer_id: "p_milk|s_baraka",
-          store: { id: "s_baraka", name: "Baraka", rating: 4.2 },
+          offer_id: "p_milk|s11",
+          store: { id: "s11", name: "RizqMarket", rating: 4.2 },
           price: 13500,
           promo_verdict: "suspicious",
           rating: 4.2,
@@ -100,13 +100,13 @@ describe("OtherStores panel beneath graph (#3)", () => {
     expect(section.closest(".fp-col-chart")).not.toBeNull();
 
     await waitFor(() => {
-      expect(within(section).getByText("Havas")).toBeInTheDocument();
+      expect(within(section).getByText("OziqPlus")).toBeInTheDocument();
     });
 
     const rows = within(section).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(4);
 
-    // Sorted ascending by price: Havas (12 000, lowest, real promo, missing rating -> —)
+    // Sorted ascending by price: OziqPlus (12 000, lowest, real promo, missing rating -> —)
     expect(rows[0]).toHaveClass("fp-other-stores-row--lowest");
     expect(rows[0]).not.toHaveClass("fp-other-stores-row--current");
     expect(within(rows[0]).getByText(TRANSLATIONS.ru.otherStores.lowestBadge)).toBeInTheDocument();
@@ -115,19 +115,19 @@ describe("OtherStores panel beneath graph (#3)", () => {
     expect(within(rows[0]).getByText(TRANSLATIONS.ru.otherStores.promoReal)).toBeInTheDocument();
     expect(within(rows[0]).getByText("—")).toBeInTheDocument();
 
-    // Baraka (13 500, suspicious, rating 4,2)
+    // RizqMarket (13 500, suspicious, rating 4,2)
     expect(within(rows[1]).getByText("-1 500 сум (-10%)")).toBeInTheDocument();
     expect(within(rows[1]).getByText(TRANSLATIONS.ru.otherStores.promoSuspicious)).toBeInTheDocument();
     expect(within(rows[1]).getByText("4,2")).toBeInTheDocument();
 
-    // Korzinka (15 000, current case store, fake promo)
+    // Bozor24 (15 000, current case store, fake promo)
     expect(rows[2]).toHaveClass("fp-other-stores-row--current");
     expect(rows[2]).not.toHaveClass("fp-other-stores-row--lowest");
     expect(within(rows[2]).getByText(TRANSLATIONS.ru.otherStores.currentStoreBadge)).toBeInTheDocument();
     expect(within(rows[2]).getByText("0 сум (0%)")).toBeInTheDocument();
     expect(within(rows[2]).getByText(TRANSLATIONS.ru.otherStores.promoFake)).toBeInTheDocument();
 
-    // Makro (16 500, promo_verdict === "none" and absent rating -> two em dashes, positive signed delta)
+    // YashilSavat (16 500, promo_verdict === "none" and absent rating -> two em dashes, positive signed delta)
     expect(within(rows[3]).getByText("+1 500 сум (+10%)")).toBeInTheDocument();
     expect(within(rows[3]).getAllByText("—")).toHaveLength(2);
   });

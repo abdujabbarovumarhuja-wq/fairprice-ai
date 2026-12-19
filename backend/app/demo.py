@@ -5,9 +5,11 @@
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from math import floor, isfinite
 from pathlib import Path
+from threading import RLock
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -26,15 +28,61 @@ _GENERAL_CATEGORY_I18N = {
 
 router = APIRouter(prefix="/demo", tags=["demo"])
 _D: dict | None = None
+_D_LOCK = RLock()
 _REVIEWS: list[dict] = []
+_INDEX_CACHE: tuple[tuple[int, int, int, int, int], dict[str, Any]] | None = None
 
 
 def D() -> dict:
     global _D
     if _D is None:
-        from demodata.generate import build
-        _D = build()
+        with _D_LOCK:
+            if _D is None:
+                from demodata.generate import build
+                _D = build()
     return _D
+
+
+def _demo_index() -> dict[str, Any]:
+    """O(1) индексы поверх D(); автоматически обновляются при добавлении магазинов/товаров/нарушений."""
+    global _INDEX_CACHE
+    d = D()
+    sig = (id(d), len(d["products"]), len(d["offers"]), len(d["violations"]), len(d["stores"]))
+    if _INDEX_CACHE is not None and _INDEX_CACHE[0] == sig:
+        return _INDEX_CACHE[1]
+    products_by_id = {p[0]: p for p in d["products"]}
+    store_names = {s["id"]: s["name"] for s in d["stores"]}
+    offers_by_product: dict[str, list[str]] = defaultdict(list)
+    for key in d["offers"]:
+        pid, sid = key.split("|", 1)
+        offers_by_product[pid].append(sid)
+    flags_by_offer: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for v in d["violations"]:
+        pid = v.get("product_id")
+        if not pid:
+            continue
+        if v.get("store_id"):
+            flags_by_offer[(pid, v["store_id"])].append(v["kind"])
+        for sid in v["evidence"].get("stores") or []:
+            if sid != v.get("store_id"):
+                flags_by_offer[(pid, sid)].append(v["kind"])
+    ix = {
+        "products": products_by_id,
+        "stores": store_names,
+        "offers_by_product": dict(offers_by_product),
+        "flags": dict(flags_by_offer),
+    }
+    _INDEX_CACHE = (sig, ix)
+    return ix
+
+
+def _next_notice_id(d: dict) -> str:
+    highest = 0
+    for n in d["notices"]:
+        nid = str(n.get("id") or "")
+        if nid.startswith("n_") and nid[2:].isdigit():
+            highest = max(highest, int(nid[2:]))
+    return f"n_{max(highest, len(d['notices'])) + 1}"
 
 
 def _now() -> datetime:
@@ -57,7 +105,7 @@ def _image(pid: str) -> str:
 
 
 def _products_by_id() -> dict[str, tuple]:
-    return {p[0]: p for p in D()["products"]}
+    return _demo_index()["products"]
 
 
 def _ensure_lang_dict(raw: dict | None, fallback: str) -> dict[str, str]:
@@ -91,34 +139,25 @@ def _product_i18n(pid: str, p: tuple) -> dict[str, Any]:
 
 
 def _product(pid: str) -> dict:
-    for p in D()["products"]:
-        if p[0] == pid:
-            extra = _product_i18n(pid, p)
-            return {"id": p[0], "name": p[1], "pack": p[2], "unit": p[3], "qty": p[4], "base_price": p[5],
-                    "category": p[6], "image": _image(p[0]), **extra}
-    raise HTTPException(404, "Tovar topilmadi")
+    p = _demo_index()["products"].get(pid)
+    if p is None:
+        raise HTTPException(404, "Tovar topilmadi")
+    extra = _product_i18n(pid, p)
+    return {"id": p[0], "name": p[1], "pack": p[2], "unit": p[3], "qty": p[4], "base_price": p[5],
+            "category": p[6], "image": _image(p[0]), **extra}
 
 
 def _store_name(sid: str) -> str:
-    for s in D()["stores"]:
-        if s["id"] == sid:
-            return s["name"]
-    return sid
+    return _demo_index()["stores"].get(sid, sid)
 
 
 def _flags(pid: str, sid: str) -> list[str]:
-    out = []
-    for v in D()["violations"]:
-        if v["product_id"] != pid:
-            continue
-        if v["store_id"] == sid or sid in (v["evidence"].get("stores") or []):
-            out.append(v["kind"])
-    return out
+    return list(_demo_index()["flags"].get((pid, sid), ()))
 
 
-def _offer_view(pid: str, sid: str, history: bool = False) -> dict:
+def _offer_view(pid: str, sid: str, history: bool = False, prod: dict | None = None) -> dict:
     o = D()["offers"][f"{pid}|{sid}"]
-    p = _product(pid)
+    p = prod if prod is not None else _product(pid)
     price = o["prices"][-1]
     flags = _flags(pid, sid)
     if "FAKE_DISCOUNT" in flags:
@@ -174,22 +213,26 @@ def meta() -> dict:
 
 @router.get("/products")
 def products(q: str | None = None) -> list[dict]:
+    ix = _demo_index()
+    ql = q.lower() if q else None
     out = []
     for p in D()["products"]:
-        if q and q.lower() not in p[1].lower() and q.lower() not in p[6].lower():
+        if ql and ql not in p[1].lower() and ql not in p[6].lower():
             continue
-        offers = [_offer_view(p[0], k.split("|")[1]) for k in D()["offers"] if k.startswith(p[0] + "|")]
+        prod = _product(p[0])
+        offers = [_offer_view(p[0], sid, prod=prod) for sid in ix["offers_by_product"].get(p[0], ())]
         offers.sort(key=lambda o: o["unit_price"])
-        out.append({**_product(p[0]), "source": "demo", "cheapest": offers[0], "offers": offers})
+        out.append({**prod, "source": "demo", "cheapest": offers[0] if offers else None, "offers": offers})
     return out
 
 
 @router.get("/products/{pid}")
 def product(pid: str) -> dict:
     p = _product(pid)
-    offers = [_offer_view(pid, k.split("|")[1], history=True) for k in D()["offers"] if k.startswith(pid + "|")]
+    ix = _demo_index()
+    offers = [_offer_view(pid, sid, history=True, prod=p) for sid in ix["offers_by_product"].get(pid, ())]
     offers.sort(key=lambda o: o["unit_price"])
-    return {**p, "source": "demo", "cheapest": offers[0], "offers": offers}
+    return {**p, "source": "demo", "cheapest": offers[0] if offers else None, "offers": offers}
 
 
 @router.get("/basket")
@@ -275,15 +318,16 @@ def submit_notice(body: NoticeIn) -> dict:
         status, rec = "PENDING", N.recommend("COMMISSION_JUMP")
     else:
         status, rec = "PENDING", N.recommend("PENDING")
-    n = {"id": f"n_{len(d['notices']) + 1}", "kind": body.kind, "store_id": body.store_id, "store_name": sname,
-         "sender_type": "marketplace" if body.kind == "COMMISSION" else "seller",
-         "synthetic_scenario": False,
-         "category": pcat,
-         "product_id": body.product_id, "product_name": pname, "old": body.old, "new": body.new,
-         "unit": "so'm" if body.kind == "PRICE" else "%", "reason": body.reason,
-         "submitted_at": d["now"], "effective_at": eff.isoformat().replace("+00:00", "Z"),
-         "status": status, "recommendation": rec, "source": "demo"}
-    d["notices"].append(n)
+    with _D_LOCK:
+        n = {"id": _next_notice_id(d), "kind": body.kind, "store_id": body.store_id, "store_name": sname,
+             "sender_type": "marketplace" if body.kind == "COMMISSION" else "seller",
+             "synthetic_scenario": False,
+             "category": pcat,
+             "product_id": body.product_id, "product_name": pname, "old": body.old, "new": body.new,
+             "unit": "so'm" if body.kind == "PRICE" else "%", "reason": body.reason,
+             "submitted_at": d["now"], "effective_at": eff.isoformat().replace("+00:00", "Z"),
+             "status": status, "recommendation": rec, "source": "demo"}
+        d["notices"].append(n)
     return _notice_view(n)
 
 
@@ -294,14 +338,20 @@ class ReviewIn(BaseModel):
 
 @router.post("/notices/{nid}/review", dependencies=[Depends(require_inspector_auth)])
 def review_notice(nid: str, body: ReviewIn) -> dict:
-    for n in D()["notices"]:
-        if n["id"] == nid:
-            n["status"] = "APPROVED" if body.decision == "confirm" else "REJECTED"
-            _REVIEWS.append({"notice_id": nid, "decision": body.decision, "comment": body.comment})
-            if n.get("seller_request"):
-                from backend.app import seller      # do'kon so'rovining holati qayta ishga tushganda ham saqlansin
-                seller.save()
-            return _notice_view(n)
+    with _D_LOCK:
+        for n in D()["notices"]:
+            if n["id"] == nid:
+                n["status"] = "APPROVED" if body.decision == "confirm" else "REJECTED"
+                _REVIEWS.append({"notice_id": nid, "decision": body.decision, "comment": body.comment})
+                if n.get("seller_request"):
+                    from backend.app import seller      # do'kon so'rovining holati qayta ishga tushganda ham saqlansin
+                    if body.decision == "confirm" and n.get("kind") == "COMMISSION":
+                        with seller.LOCK:
+                            s = seller.SELLERS.get(n["store_id"])
+                            if s is not None:
+                                s["commission_pct"] = n["new"]
+                    seller.save()
+                return _notice_view(n)
     raise HTTPException(404, "Xabarnoma topilmadi")
 
 

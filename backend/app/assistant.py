@@ -80,16 +80,18 @@ def local(values, lang):
 
 
 def normal(s):
-    return s.casefold().replace("‘", "'").replace("’", "'").replace("ʻ", "'")
+    return (s.casefold()
+            .replace("‘", "'").replace("’", "'").replace("ʻ", "'").replace("ʼ", "'")
+            .replace("ö", "o'").replace("ğ", "g'").replace("ş", "sh").replace("ç", "ch"))
 
 
 def candidates(message, context):
     q, ids = normal(message), []
     # Разговорные названия ведут к тому же каталогу, а не к ответу из памяти модели.
     # В каталоге «Telefon» (после перехода на универсальные названия): смартфон/smartphone → то же семейство.
-    q = re.sub(r"\b(?:smartfon(?:lar(?:ni)?)?|смартфон(?:ы|а|ов)?|smartphones?)\b", "telefon", q)
+    q = re.sub(r"\b(?:smartfon(?:lar(?:ni|da|dan|ga|ning)?)?|смартфон(?:ы|а|ов|у|е)?|smartphones?)\b", "telefon", q)
     for uz, labels in i18n.BASE.items():
-        if any(re.search(r"(?<!\w)" + re.escape(normal(w)) + r"(?:lar(?:ni)?|ni|ning|ы|и|а|ов|s)?(?!\w)", q) for w in (uz, *labels)):
+        if any(re.search(r"(?<!\w)" + re.escape(normal(w)) + r"(?:lar(?:ni|ning|da|dan|ga)?|ni|ning|da|dan|ga|ka|qa|dagi|ы|и|а|у|е|ов|ой|ей|ом|ем|ам|ах|s)?(?!\w)", q) for w in (uz, *labels)):
             for family in consumer.search(q=uz, limit=100)["items"]:
                 if family["base"]["uz"] == uz:
                     ids.extend(v["id"] for v in family["variants"])
@@ -239,9 +241,18 @@ def answer(ctx, api):
     return response("facts", "", gathered or baseline)
 
 
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "")
+    if fwd:
+        first = fwd.split(",", 1)[0].strip()
+        if first:
+            return first
+    return request.client.host if request.client else "local"
+
+
 @router.post("/assistant")
 def assistant(body: Question, request: Request):
-    if not limit(request.client.host if request.client else "local", time.monotonic()):
+    if not limit(_client_ip(request), time.monotonic()):
         raise HTTPException(429, "rate_limit", headers={"Retry-After": "60"})
     if not body.message.strip() or UNSAFE.search(body.message):
         raise HTTPException(422, "invalid_message")

@@ -107,3 +107,24 @@ def test_temporary_discovery_failure_can_recover(monkeypatch):
     assert model.model() is None
     assert model.model() == "models/mock-flash"
     model.close()
+
+
+def test_uzbek_idiomatic_bir_allowed_and_key_removal_does_not_skip():
+    facts = {"pct": 10, "price": 15000}
+    assert llm.grounded("Bir necha do'konda narx 10% oshgan.", facts)
+    assert llm.grounded("Har bir taklif 15 000 so'm atrofida.", facts)
+    assert not llm.grounded("Narx bir so'mga oshgan.", facts)
+
+    seen = []
+
+    def transport(req):
+        key = req.headers["x-goog-api-key"]
+        seen.append(key)
+        if key == "bad-1":
+            return httpx.Response(403)
+        return httpx.Response(200, json={"ok": True})
+
+    model = llm.Gemini(["bad-1", "good-2", "bad-3"], httpx.MockTransport(transport), interval=0)
+    assert model.request("GET", "models") == {"ok": True}
+    assert seen == ["bad-1", "good-2"]
+    model.close()

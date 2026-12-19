@@ -356,3 +356,18 @@ def test_mixed_historical_fact_and_installment_info():
     r_no_confirm = analyze(snaps, shown_discount_pct=39)
     assert r_no_confirm["status"] == "INSUFFICIENT_DATA"
     assert [(x["layer"], x["severity"]) for x in r_no_confirm["reasons"]] == [("E", "INFO")]
+
+
+def test_layer_f_uses_counter_span_and_ignores_zero_counters():
+    from ml.analyze import layer_b, layer_f
+
+    # 10 snaps in 90 minutes with stock_left=500 + 1 old snap without stock_left must NOT trigger STOCK_FROZEN.
+    burst = [snap(-720, 10_000)] + [snap(i / 6, 10_000, stock_left=500, in_carts=0) for i in range(10)]
+    assert layer_f(burst) == []
+
+    # Even over 30h, zero stock / zero carts is not frozen scarcity pressure.
+    zeros = [snap(h * 3, 10_000, stock_left=0, in_carts=0) for h in range(12)]
+    assert layer_f(zeros) == []
+
+    # layer_b ignores non-positive market prices without ZeroDivisionError.
+    assert layer_b([snap(0, 10_000, 15_000)], [0, -100]) == []

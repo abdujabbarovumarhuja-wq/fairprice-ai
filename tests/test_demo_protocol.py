@@ -123,3 +123,19 @@ def test_real_pdf_for_each_violation_kind_including_commission():
         assert pdf.startswith(b"%PDF"), f"PDF не сгенерирован для {v['id']} ({kind})"
         resp = client.get(f"/demo/violations/{v['id']}/protocol.pdf")
         assert resp.status_code == 200 and resp.headers["content-type"] == "application/pdf"
+
+
+def test_protocol_low_price_anomaly_uses_minus_sign_and_hides_internal_error(monkeypatch):
+    rows = dp._build_evidence_rows({
+        "kind": "PRICE_ANOMALY",
+        "evidence": {"store": "s01", "price": 4000, "median": 10000, "deviation_pct": 60.0},
+    })
+    assert ("Medianadan ogʻish", "-60.0%") in rows
+
+    def boom(_vid: str) -> bytes:
+        raise OSError("secret /internal/lib/pango.so missing")
+
+    monkeypatch.setattr(dp, "render_demo_protocol", boom)
+    resp = TestClient(app, headers=_AUTH_HEADER).get("/demo/violations/v_2/protocol.pdf")
+    assert resp.status_code == 500
+    assert "/internal/lib" not in resp.text
