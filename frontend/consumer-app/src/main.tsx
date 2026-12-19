@@ -17,3 +17,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     </LangProvider>
   </React.StrictMode>,
 )
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register(`${basename}/sw.js`).catch(() => undefined)
+  })
+}

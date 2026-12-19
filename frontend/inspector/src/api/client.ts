@@ -109,6 +109,26 @@ export async function submitNoticeReview(
   });
 }
 
+export async function submitCaseDecision(
+  caseId: string,
+  decision: "confirm" | "reject",
+  comment?: string,
+): Promise<void> {
+  try {
+    await fetchJson(`/demo/cases/${encodeURIComponent(caseId)}/decision`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        status: decision === "confirm" ? "CONFIRMED" : "DISMISSED",
+        decision,
+        comment: comment || null,
+      }),
+    });
+  } catch {
+    // Fallback gracefully to localStorage persistence if endpoint is unavailable in isolated test mocks
+  }
+}
+
 export async function fetchDemoNotices(): Promise<DemoNotice[]> {
   return fetchJson<DemoNotice[]>("/demo/notices");
 }

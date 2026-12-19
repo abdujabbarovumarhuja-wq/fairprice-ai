@@ -208,5 +208,53 @@
         "en": "On Consumer Rights Protection"
       }
     }
+  ],
+  "PRICE_SPIKE_BEFORE_DISCOUNT": [
+    {
+      "act": "Oʻzbekiston Respublikasida chakana savdo qoidalarini hamda Oʻzbekiston Respublikasida umumiy ovqatlanish mahsulotlarini (xizmatlarini) ishlab chiqarish va sotish qoidalarini tasdiqlash toʻgʻrisida",
+      "act_no": "75",
+      "date": "2003-02-13",
+      "article": "1-ilova, 187²²-band, ikkinchi xatboshi",
+      "lex_url": "https://lex.uz/docs/-243235#-7808407",
+      "quote_uz": "Chegirmada koʻrsatilgan chegirma narxgacha boʻlgan narx chegirma eʼlon qilingunga qadar oxirgi 30 kundagi eng past narx boʻlishi lozim (qishloq xoʻjaligi mahsulotlari bundan mustasno).",
+      "status": "signal_basis",
+      "definition_uz": "PELT algoritmi chegirma boshlanishidan oldin oddiy narx keskin koʻtarilib, chegirma vaqtida dastlabki darajaga tushganini aniqladi. Bu tekshiruv uchun signal boʻlib, inspektor narx tarixi va qishloq xoʻjaligi istisnosini tekshiradi.",
+      "definition_i18n": {
+        "uz": "PELT algoritmi chegirma boshlanishidan oldin oddiy narx keskin koʻtarilib, chegirma vaqtida dastlabki darajaga tushganini aniqladi. Bu tekshiruv uchun signal boʻlib, inspektor narx tarixi va qishloq xoʻjaligi istisnosini tekshiradi.",
+        "ru": "Алгоритм PELT выявил резкий рост обычной цены перед началом скидки с возвратом к исходному уровню. Это сигнал для проверки; инспектор проверяет историю цен и применимость исключений.",
+        "en": "The PELT changepoint detector observed a sharp price spike shortly before the discount followed by a return to baseline. This is a review signal; the inspector verifies price history and statutory exemptions."
+      },
+      "source_location": "1-ilova, 187²²-band, ikkinchi xatboshi",
+      "source_version": "2026-12-03",
+      "act_i18n": {
+        "uz": "Oʻzbekiston Respublikasida chakana savdo qoidalarini hamda Oʻzbekiston Respublikasida umumiy ovqatlanish mahsulotlarini (xizmatlarini) ishlab chiqarish va sotish qoidalarini tasdiqlash toʻgʻrisida",
+        "ru": "Об утверждении правил розничной торговли и правил производства и реализации продукции (услуг) общественного питания в Республике Узбекистан",
+        "en": "On approval of retail trade rules and rules for production and sale of public catering products (services) in the Republic of Uzbekistan"
+      }
+    }
+  ],
+  "CROWD_REPORT": [
+    {
+      "act": "Isteʼmolchilarning huquqlarini himoya qilish toʻgʻrisida",
+      "act_no": "221-I",
+      "date": "1996-04-26",
+      "article": "6-modda, birinchi qism",
+      "lex_url": "https://lex.uz/docs/-4704?ONDATE=23.01.2025#-5962152",
+      "quote_uz": "Ishlab chiqaruvchi (ijrochi, sotuvchi) isteʼmolchiga oʻzi realizatsiya qilayotgan tovar (ish, xizmat)lar haqida oʻz vaqtida zarur, toʻgʻri va tushunarli maʼlumot berishi shart.",
+      "status": "signal_basis",
+      "definition_uz": "Bir necha isteʼmolchilar bir xil tovar va doʻkon boʻyicha narx yoki chegirma nomuvofiqligi haqida murojaat yubordi. Murojaatlar oʻz-oʻzidan qonun buzilishini isbotlamaydi — inspektor joyida yoki hujjatlar asosida tekshiradi.",
+      "definition_i18n": {
+        "uz": "Bir necha isteʼmolchilar bir xil tovar va doʻkon boʻyicha narx yoki chegirma nomuvofiqligi haqida murojaat yubordi. Murojaatlar oʻz-oʻzidan qonun buzilishini isbotlamaydi — inspektor joyida yoki hujjatlar asosida tekshiradi.",
+        "ru": "Несколько потребителей сообщили о несоответствии цены или скидки по одному и тому же товару и магазину. Обращения сами по себе не доказывают нарушение — требуется проверка инспектора.",
+        "en": "Multiple shoppers reported a price or discount discrepancy for the same product and store. Reports do not prove a violation on their own and require inspector verification."
+      },
+      "source_location": "6-modda, birinchi qism",
+      "source_version": "2025-01-23",
+      "act_i18n": {
+        "uz": "Isteʼmolchilarning huquqlarini himoya qilish toʻgʻrisida",
+        "ru": "О защите прав потребителей",
+        "en": "On Consumer Rights Protection"
+      }
+    }
   ]
 }

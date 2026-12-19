@@ -316,8 +316,7 @@ def layer_b(snapshots: list[dict], market_prices: list[int]) -> list[Reason]:
 
 # ---------------------------------------------------------------- слой C
 def layer_c(seller_stats: dict | None) -> list[Reason]:
-    """seller_stats: {"products": int, "discounted_share": float, "same_ratio_share": float}.
-    TODO Umarxo'ja: заменить пороги на Isolation Forest по признакам всех продавцов."""
+    """seller_stats: {"products": int, "discounted_share": float, "same_ratio_share": float}."""
     if not seller_stats or seller_stats.get("products", 0) < SELLER_MIN_PRODUCTS:
         return []
     reasons: list[Reason] = []
@@ -331,6 +330,123 @@ def layer_c(seller_stats: dict | None) -> list[Reason]:
             f"Sotuvchi tovarlarining {same * 100:.0f}% ida eski narx joriy narxga bir xil koeffitsient bilan qo'yilgan.",
             dict(seller_stats)))
     return reasons
+
+
+def layer_c_isolation_forest(sellers_features: list[dict[str, Any]], *, contamination: float = 0.15) -> dict[str, dict[str, Any]]:
+    """Когортный анализ продавцов (слой C, Isolation Forest): выявляет аномальный профиль поведения продавца.
+
+    Требует не менее 5 продавцов; при меньшем числе откатывается fail-closed (пустой словарь).
+    """
+    valid = [s for s in sellers_features if s.get("store_id") and (s.get("offers") or 0) >= 1]
+    if len(valid) < 5:
+        return {}
+    import numpy as np
+    from sklearn.ensemble import IsolationForest
+
+    matrix = np.asarray(
+        [
+            [
+                float(s.get("discounted_share", 0.0)),
+                float(s.get("violation_rate", 0.0)),
+                float(s.get("avg_price_vs_median", 1.0)),
+                float(s.get("sync_rate", 0.0)),
+                float(s.get("fake_discount_rate", 0.0)),
+            ]
+            for s in valid
+        ],
+        dtype=float,
+    )
+    clf = IsolationForest(
+        n_estimators=100,
+        contamination=min(0.4, max(0.05, contamination)),
+        random_state=42,
+    )
+    preds = clf.fit_predict(matrix)
+    raw_scores = -clf.score_samples(matrix)  # выше = более аномальный профиль
+    lo, hi = float(raw_scores.min()), float(raw_scores.max())
+    span = (hi - lo) or 1.0
+    out: dict[str, dict[str, Any]] = {}
+    for row, pred, score in zip(valid, preds, raw_scores):
+        norm = round((float(score) - lo) / span, 3)
+        is_anomaly = int(pred) == -1
+        reason = None
+        if is_anomaly:
+            reason = Reason(
+                "C",
+                "SELLER_BEHAVIOR_ANOMALY",
+                "SIGNAL",
+                f"Do'konning narx va chegirma profili bozor me'yoridan sezilarli farq qiladi (Isolation Forest balli: {norm:.2f}).",
+                {
+                    "store_id": row["store_id"],
+                    "anomaly_score": norm,
+                    "violation_rate": round(float(row.get("violation_rate", 0.0)), 4),
+                    "discounted_share": round(float(row.get("discounted_share", 0.0)), 4),
+                    "avg_price_vs_median": round(float(row.get("avg_price_vs_median", 1.0)), 3),
+                },
+            ).as_dict()
+        out[row["store_id"]] = {
+            "store_id": row["store_id"],
+            "is_anomaly": is_anomaly,
+            "anomaly_score": norm,
+            "reason": reason,
+        }
+    return out
+
+
+def evaluate_seller_cohort(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Собирает поведенческие признаки по всем магазинам базы и прогоняет Layer C Isolation Forest."""
+    offers = data.get("offers") or {}
+    by_product: dict[str, list[int]] = {}
+    for o in offers.values():
+        by_product.setdefault(o["product_id"], []).append(o["prices"][-1])
+    med_by_product = {pid: median(vals) for pid, vals in by_product.items() if vals}
+
+    by_store: dict[str, dict[str, Any]] = {}
+    for s in data.get("stores") or []:
+        by_store[s["id"]] = {
+            "store_id": s["id"], "store_name": s["name"], "offers": 0, "discounted": 0,
+            "ratios": [], "violations": 0, "sync_events": 0, "fake_discounts": 0,
+        }
+    for o in offers.values():
+        st = by_store.get(o["store_id"])
+        if not st:
+            continue
+        st["offers"] += 1
+        if o.get("old_price"):
+            st["discounted"] += 1
+        med = med_by_product.get(o["product_id"])
+        if med:
+            st["ratios"].append(o["prices"][-1] / med)
+    for v in data.get("violations") or []:
+        sids = v["evidence"].get("stores") if v["kind"] == "SYNC_INCREASE" else [v.get("store_id")]
+        for sid in sids or []:
+            st = by_store.get(sid)
+            if not st:
+                continue
+            st["violations"] += 1
+            if v["kind"] == "SYNC_INCREASE":
+                st["sync_events"] += 1
+            if v["kind"] == "FAKE_DISCOUNT":
+                st["fake_discounts"] += 1
+
+    features = []
+    for st in by_store.values():
+        n = st["offers"] or 1
+        features.append({
+            "store_id": st["store_id"],
+            "store_name": st["store_name"],
+            "offers": st["offers"],
+            "discounted_share": round(st["discounted"] / n, 4),
+            "violation_rate": round(st["violations"] / n, 4),
+            "sync_rate": round(st["sync_events"] / n, 4),
+            "fake_discount_rate": round(st["fake_discounts"] / n, 4),
+            "avg_price_vs_median": round(sum(st["ratios"]) / len(st["ratios"]), 3) if st["ratios"] else 1.0,
+        })
+    scored = layer_c_isolation_forest(features)
+    return sorted(
+        [{**f, **(scored.get(f["store_id"]) or {"is_anomaly": False, "anomaly_score": 0.0, "reason": None})} for f in features],
+        key=lambda r: (-r["anomaly_score"], r["store_id"]),
+    )
 
 
 # ---------------------------------------------------------------- слой E

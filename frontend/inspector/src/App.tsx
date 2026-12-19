@@ -4,6 +4,7 @@ import {
   loadInspectorBundle,
   loadOptionalMetrics,
   loadProductDetail,
+  submitCaseDecision,
   submitNoticeReview,
   type InspectorBundle,
   type MetricsProbeResult,
@@ -452,6 +453,7 @@ export function App() {
             [item.id]: decision === "confirm" ? t.actions.confirmedNotice : t.actions.rejectedNotice,
           }));
         } else {
+          void submitCaseDecision(item.id, decision);
           setFeedbackById((prev) => ({
             ...prev,
             [item.id]: decision === "confirm" ? t.actions.confirmedLocal : t.actions.rejectedLocal,

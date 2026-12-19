@@ -1,0 +1,11 @@
+{
+  "name": "FairPrice AI — Narxlar monitoringi",
+  "short_name": "FairPrice",
+  "description": "O'zbekiston do'konlaridagi narxlarni solishtirish, soxta chegirmalarni aniqlash va aqlli savat",
+  "start_url": "/app/",
+  "scope": "/app/",
+  "display": "standalone",
+  "background_color": "#f4f3ee",
+  "theme_color": "#2563eb",
+  "lang": "uz-Latn"
+}

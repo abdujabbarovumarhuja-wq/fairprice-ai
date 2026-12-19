@@ -5,6 +5,9 @@ Jinja2-шаблон demo_protocol.html -> HTML -> WeasyPrint -> PDF.
 """
 from __future__ import annotations
 
+import hashlib
+import io
+import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -37,7 +40,41 @@ KIND_UZ: dict[str, str] = {
     "PRICE_GOUGING": "Yuqori narx",
     "INSTALLMENT_MARKUP": "Muddatli to'lov ustamasi",
     "FAKE_SCARCITY": "Sun'iy tanqislik",
+    "PRICE_SPIKE_BEFORE_DISCOUNT": "Aksiyadan oldingi narx sakrashi (PELT)",
+    "CROWD_REPORT": "Iste'molchilar shikoyati (3+ signal)",
 }
+
+
+def document_seal(violation: dict[str, Any], demo_now: str) -> dict[str, str]:
+    """SHA-256 цифровой штамп протокола и верификационный QR-код (SVG)."""
+    canonical = json.dumps(
+        {
+            "id": violation.get("id"),
+            "kind": violation.get("kind"),
+            "severity": violation.get("severity"),
+            "store_id": violation.get("store_id"),
+            "product_id": violation.get("product_id"),
+            "evidence": violation.get("evidence") or {},
+            "demo_now": demo_now,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    sha = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    verify_uri = f"fairprice://verify/{violation.get('id')}/{sha[:16]}"
+    qr_svg = ""
+    try:
+        import qrcode
+        import qrcode.image.svg
+
+        img = qrcode.make(verify_uri, image_factory=qrcode.image.svg.SvgPathImage, box_size=4, border=1)
+        buf = io.BytesIO()
+        img.save(buf)
+        qr_svg = buf.getvalue().decode("utf-8")
+    except Exception:  # noqa: BLE001
+        qr_svg = ""
+    return {"sha256": sha, "short_hash": sha[:16].upper(), "verify_uri": verify_uri, "qr_svg": qr_svg}
 
 REC_ACTION_UZ: dict[str, str] = {
     "approve": "Tasdiqlash tavsiyasi",
@@ -166,6 +203,20 @@ def _build_evidence_rows(violation: dict[str, Any]) -> list[tuple[str, str]]:
             rows.append(("Yangi komissiya", _fmt_pct(ev["new"])))
         if ev.get("at"):
             rows.append(("Oʻzgarish vaqti", _fmt_ts_full(ev["at"])))
+    elif kind == "PRICE_SPIKE_BEFORE_DISCOUNT":
+        if ev.get("baseline_price") is not None:
+            rows.append(("Asosiy narx (PELT)", _fmt_som(ev["baseline_price"])))
+        if ev.get("peak_price") is not None:
+            rows.append(("Chegirmadan oldingi choʻqqi", _fmt_som(ev["peak_price"])))
+        if ev.get("after_price") is not None:
+            rows.append(("Chegirma davridagi narx", _fmt_som(ev["after_price"])))
+        if ev.get("increase_pct") is not None:
+            rows.append(("Sakrash foizi", f"+{_fmt_pct(ev['increase_pct'])}"))
+    elif kind == "CROWD_REPORT":
+        if ev.get("reports_count") is not None:
+            rows.append(("Xaridorlar murojaati soni", f"{ev['reports_count']} ta"))
+        if ev.get("latest_note"):
+            rows.append(("Oxirgi izoh", str(ev["latest_note"])))
     else:
         # Запасной вывод для незнакомого типа нарушения без служебных полей.
         for k, v in ev.items():
@@ -304,6 +355,7 @@ def render_demo_html(vid: str) -> str:
     rec = v.get("recommendation") or {}
     explanation = entry_for(v, "uz")
     legal = legal_for(v["kind"])
+    seal = document_seal(v, d["now"])
     return _env.get_template("demo_protocol.html").render(
         violation=v,
         legal=legal,
@@ -319,6 +371,7 @@ def render_demo_html(vid: str) -> str:
         rec_action_uz=REC_ACTION_UZ.get(rec.get("action", ""), "Tizim tavsiyasi"),
         chart=chart,
         chart_note=chart_note,
+        seal=seal,
     )
 
 

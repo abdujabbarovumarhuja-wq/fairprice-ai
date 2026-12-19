@@ -22,7 +22,10 @@ interface AiQualityTabProps extends TabProps {
 
 export function OverviewTab({ bundle, t }: TabProps) {
   const { index, violations, notices, meta } = bundle;
-  const storesCount = meta.stores.length + meta.marketplaces.length;
+  const storesCount = new Set([
+    ...meta.stores.map((s) => s.id),
+    ...meta.marketplaces.map((m) => m.id),
+  ]).size;
   const formulaText = index.formula;
 
   return (
@@ -59,6 +62,16 @@ export function OverviewTab({ bundle, t }: TabProps) {
       <p className="fp-footer-note">
         <strong>{t.overview.formulaNote}:</strong> {formulaText}
       </p>
+
+      <div style={{ marginTop: "14px", display: "flex", gap: "10px", flexWrap: "wrap" }}>
+        <a
+          className="fp-btn fp-btn-secondary"
+          href="/demo/reports/weekly.xlsx"
+          download="fairprice_weekly_report.xlsx"
+        >
+          Excel hisobot (.xlsx) ↗
+        </a>
+      </div>
     </section>
   );
 }

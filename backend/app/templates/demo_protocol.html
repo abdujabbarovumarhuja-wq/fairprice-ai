@@ -190,6 +190,21 @@
 </table>
 </div>
 
+<div class="keep" style="margin-top:10px;padding:7px 9px;border:0.5pt solid #D0D5DD;border-radius:4px;background:#F9FAFB">
+  <table style="width:100%;border-collapse:collapse">
+    <tr>
+      <td style="vertical-align:middle">
+        <div class="small"><b>Raqamli yaxlitlik muhri (SHA-256)</b></div>
+        <div class="mono small muted" style="word-break:break-all">{{ seal.sha256 }}</div>
+        <div class="small muted">Tekshiruv kodi: <span class="mono">{{ seal.short_hash }}</span></div>
+      </td>
+      {% if seal.qr_svg %}
+      <td style="width:68px;text-align:right;vertical-align:middle">{{ seal.qr_svg | safe }}</td>
+      {% endif %}
+    </tr>
+  </table>
+</div>
+
 <div class="disclaimer">
   Namoyish ma'lumoti: sintetik, to'qima do'konlar. Bu hujjat yuridik kuchga ega emas. 48 soat qoidasi — taklif, amaldagi norma emas.
 </div>

@@ -28,8 +28,9 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from rapidfuzz import fuzz
 
-from backend.app import consumer
+from backend.app import consumer, db
 from backend.app.demo import D, _D_LOCK, _next_notice_id, _now
+from backend.app.feeds import parse_feed
 from backend.app.inspector_auth import require_inspector_auth
 from demodata import i18n
 from ml import notices as N
@@ -440,10 +441,11 @@ def commit(body: CommitIn, request: Request) -> dict:
         SELLERS[sid] = {"store_id": sid, "store_name": res["store_name"], "commission_pct": commission_pct,
                         "offers": len(ok), "created_at": d["now"]}
         CHATS[sid] = []
+        store_token = db.issue_seller_token(sid)
         save()
         return {"store_id": sid, "store_name": res["store_name"], "offers_added": len(ok),
                 "products_added": sum(1 for e in entries if e["new"]), "commission_pct": SELLERS[sid]["commission_pct"],
-                "visible_in": ["/app/", "/regulator/"], "source": "demo"}
+                "store_token": store_token, "visible_in": ["/app/", "/regulator/"], "source": "demo"}
 
 
 @router.get("/stores")
@@ -638,3 +640,118 @@ def chat_draft(store_id: str, request: Request, body: DraftIn | None = None) -> 
         except Exception:                               # noqa: BLE001
             pass
     return {"text": text, "mode": mode, "facts": facts, "source": "demo"}
+
+
+# ---------- ommaviy chegirma tekshiruvi, feed adapteri, do'kon tokeni va FairPrice Verified nishoni ----------
+class BulkDiscountItem(BaseModel):
+    product_id: str = Field(max_length=16)
+    old_price: int = Field(gt=0, le=10**9)
+    new_price: int = Field(gt=0, le=10**9)
+
+
+class BulkDiscountIn(BaseModel):
+    store_id: str = Field(max_length=16)
+    items: list[BulkDiscountItem] = Field(min_length=1, max_length=500)
+    lang: str = "uz"
+
+
+@router.post("/discount-check/bulk")
+def discount_check_bulk(body: BulkDiscountIn, request: Request) -> dict:
+    """500 tagacha rejalashtirilgan chegirmani PKM №75 (30 kunlik minimum) bo'yicha bir zumda tekshiradi."""
+    _enforce_rate("discount_check", request)
+    d = D()
+    if not any(s["id"] == body.store_id for s in d["stores"]):
+        raise HTTPException(404, "store_not_found")
+    lang = body.lang if body.lang in ("uz", "ru", "en") else "uz"
+    rows, counts = [], {"ok": 0, "fake": 0, "no_discount": 0, "missing": 0}
+    for item in body.items:
+        offer = d["offers"].get(f"{item.product_id}|{body.store_id}")
+        if not offer:
+            counts["missing"] += 1
+            rows.append({"product_id": item.product_id, "verdict": "missing", "error": "offer_not_found"})
+            continue
+        min30 = min(offer["prices"][-60:])
+        verdict = "no_discount" if item.new_price >= item.old_price else ("ok" if item.old_price <= min30 else "fake")
+        shown = round((item.old_price - item.new_price) / item.old_price * 100, 1) if item.new_price < item.old_price else 0.0
+        legit = round(max(0.0, (min30 - item.new_price) / min30 * 100), 1)
+        counts[verdict] += 1
+        facts = {"verdict": verdict, "old_price": item.old_price, "new_price": item.new_price,
+                 "min_30d": min30, "shown": shown, "legit": legit}
+        rows.append({
+            "product_id": item.product_id, "verdict": verdict, "min_30d": min30,
+            "old_price": item.old_price, "new_price": item.new_price,
+            "shown_discount_pct": shown, "legit_discount_pct": legit,
+            "recommended_old_price": min30, "text": _discount_text(lang, facts),
+        })
+    return {"store_id": body.store_id, "total": len(body.items), "summary": counts, "rows": rows, "source": "demo"}
+
+
+@router.get("/stores/{store_id}/verified")
+def store_verified_badge(store_id: str) -> dict:
+    """FairPrice Verified halollik nishoni: 30 kun ichida FAKT buzilishsiz va ≥95% toza takliflar."""
+    d = D()
+    store = next((s for s in d["stores"] if s["id"] == store_id), None)
+    if not store:
+        raise HTTPException(404, "store_not_found")
+    offers = [k for k in d["offers"] if k.endswith("|" + store_id)]
+    fact_count, signal_count = 0, 0
+    flagged_offers: set[str] = set()
+    for v in d["violations"]:
+        sids = v["evidence"].get("stores") if v["kind"] == "SYNC_INCREASE" else [v.get("store_id")]
+        if store_id not in (sids or []):
+            continue
+        if v.get("severity") == "FACT":
+            fact_count += 1
+        else:
+            signal_count += 1
+        if v.get("product_id"):
+            flagged_offers.add(v["product_id"])
+    total = len(offers)
+    clean_ratio = round((total - len(flagged_offers)) / total, 4) if total else 0.0
+    if total >= 1 and fact_count == 0 and clean_ratio >= 0.95:
+        tier = "VERIFIED"
+    elif fact_count == 0:
+        tier = "REVIEW"
+    else:
+        tier = "FLAGGED"
+    return {
+        "store_id": store_id, "store_name": store["name"], "tier": tier,
+        "verified": tier == "VERIFIED", "offers": total, "clean_ratio": clean_ratio,
+        "fact_violations": fact_count, "signal_count": signal_count, "source": "demo",
+    }
+
+
+@router.post("/stores/{store_id}/verify-token")
+def verify_store_token(store_id: str, request: Request) -> dict:
+    token = request.headers.get("x-store-token") or ""
+    if not db.has_seller_token(store_id):
+        raise HTTPException(404, "token_not_issued")
+    if not db.verify_seller_token(store_id, token):
+        raise HTTPException(401, "invalid_store_token")
+    return {"store_id": store_id, "valid": True}
+
+
+@router.post("/feed/preview")
+async def feed_preview(request: Request, file: UploadFile = File(...), fmt: str = Form("auto")) -> dict:
+    """Standart do'kon feed'larini (YML/XML, JSON, CSV — 1C/Billz/Regos) tekshirib katalogga moslashtiradi."""
+    _enforce_rate("upload", request)
+    raw = await file.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
+        raise HTTPException(400, "too_large")
+    chosen = fmt.strip().lower()
+    if chosen == "auto":
+        chosen = Path(file.filename or "").suffix.lstrip(".").lower() or "json"
+    try:
+        items = parse_feed(chosen, raw)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise HTTPException(400, f"bad_feed: {exc}") from None
+    catalog = _catalog()
+    matched = 0
+    preview = []
+    for it in items:
+        m = _match(it["name"], it["price"], catalog)
+        if m:
+            matched += 1
+        preview.append({**it, "match": m[0] if m else None, "confidence": m[1] if m else None})
+    return {"format": chosen, "total": len(items), "matched": matched, "new": len(items) - matched,
+            "items": preview[:100], "source": "demo"}
